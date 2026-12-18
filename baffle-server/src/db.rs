@@ -668,6 +668,9 @@ impl Database {
 }
 
 fn migrate(connection: &Connection) -> DbResult<()> {
+    let old_version: i32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap_or(0);
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS games (
             id INTEGER PRIMARY KEY,
@@ -729,6 +732,22 @@ fn migrate(connection: &Connection) -> DbResult<()> {
          UPDATE games SET mode = 'party' WHERE mode = 'netflix';
          PRAGMA user_version = 3;",
     )?;
+    // Migrate existing databases that were created before the
+    // min_word_length column existed (user_version < 3).
+    let version: i32 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap_or(0);
+    if old_version < 3 {
+        let has_column: bool = connection
+            .prepare("SELECT EXISTS(SELECT 1 FROM pragma_table_info('games') WHERE name = 'min_word_length')")
+            .and_then(|mut stmt| stmt.query_row([], |row| row.get(0)))
+            .unwrap_or(false);
+        if !has_column {
+            connection.execute_batch(
+                "ALTER TABLE games ADD COLUMN min_word_length INTEGER NOT NULL DEFAULT 3;",
+            )?;
+        }
+    }
     Ok(())
 }
 
